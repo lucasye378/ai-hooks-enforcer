@@ -5,7 +5,7 @@ export const runtime = "nodejs";
 
 export async function POST(request: NextRequest) {
   try {
-    const { code, rules } = await request.json();
+    const { code, rules, providers } = await request.json();
 
     if (!code || !rules || !Array.isArray(rules)) {
       return NextResponse.json(
@@ -18,6 +18,10 @@ export async function POST(request: NextRequest) {
       ["lint", "test", "security_scan", "no_secrets", "type_check", "format_check"].includes(r)
     ) as Rule[];
 
+    const validProviders = (providers || ["MiniMax"]).filter((p: string) =>
+      ["Claude", "Copilot", "MiniMax"].includes(p)
+    );
+
     if (validRules.length === 0) {
       return NextResponse.json(
         { error: "At least one valid rule required" },
@@ -25,9 +29,16 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const result = await enforceHooks(code, validRules);
+    if (validProviders.length === 0) {
+      return NextResponse.json(
+        { error: "At least one valid provider required" },
+        { status: 400 }
+      );
+    }
 
-    return NextResponse.json(result);
+    const results = await enforceHooks(code, validRules, validProviders);
+
+    return NextResponse.json({ results });
   } catch (error) {
     console.error("Enforce error:", error);
     return NextResponse.json(

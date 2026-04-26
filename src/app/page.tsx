@@ -12,6 +12,14 @@ const ALL_RULES: Rule[] = [
   "format_check",
 ];
 
+const ALL_PROVIDERS = ["Claude", "Copilot", "MiniMax"];
+
+const PROVIDER_ICONS: Record<string, string> = {
+  Claude: "🔵",
+  Copilot: "🟢",
+  MiniMax: "🟣",
+};
+
 const RULE_ICONS: Record<Rule, string> = {
   lint: "🔍",
   test: "🧪",
@@ -37,12 +45,28 @@ function unusedFunction() {
   console.log(x);
 }`;
 
+interface RuleResult {
+  rule: Rule;
+  passed: boolean;
+  evidence: string[];
+  message: string;
+}
+
+interface ProviderResult {
+  provider: string;
+  results: RuleResult[];
+  summary: string;
+  passedCount: number;
+}
+
 export default function Home() {
   const [code, setCode] = useState(SAMPLE_CODE);
   const [selectedRules, setSelectedRules] = useState<Rule[]>(["lint", "no_secrets"]);
-  const [results, setResults] = useState<{ results: { rule: Rule; passed: boolean; evidence: string[]; message: string }[]; summary: string } | null>(null);
+  const [selectedProviders, setSelectedProviders] = useState<string[]>(["Claude", "Copilot"]);
+  const [results, setResults] = useState<ProviderResult[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [copiedIndex, setCopiedIndex] = useState<{ provider: number; rule: number } | null>(null);
 
   const toggleRule = (rule: Rule) => {
     setSelectedRules((prev) =>
@@ -51,9 +75,20 @@ export default function Home() {
     setResults(null);
   };
 
+  const toggleProvider = (provider: string) => {
+    setSelectedProviders((prev) =>
+      prev.includes(provider) ? prev.filter((p) => p !== provider) : [...prev, provider]
+    );
+    setResults(null);
+  };
+
   const handleEnforce = async () => {
     if (selectedRules.length === 0) {
       setError("请至少选择一条规则");
+      return;
+    }
+    if (selectedProviders.length === 0) {
+      setError("请至少选择一个 AI 供应商");
       return;
     }
 
@@ -65,11 +100,11 @@ export default function Home() {
       const res = await fetch("/api/enforce", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ code, rules: selectedRules }),
+        body: JSON.stringify({ code, rules: selectedRules, providers: selectedProviders }),
       });
 
       const data = await res.json();
-      setResults(data);
+      setResults(data.results || []);
     } catch (err) {
       setError("执行失败，请重试");
     } finally {
@@ -77,8 +112,11 @@ export default function Home() {
     }
   };
 
-  const passedCount = results?.results.filter((r) => r.passed).length || 0;
-  const totalCount = results?.results.length || 0;
+  const copyEvidence = (evidence: string[], providerIdx: number, ruleIdx: number) => {
+    navigator.clipboard.writeText(evidence.join("\n"));
+    setCopiedIndex({ provider: providerIdx, rule: ruleIdx });
+    setTimeout(() => setCopiedIndex(null), 1500);
+  };
 
   return (
     <main className="min-h-screen bg-gray-50">
@@ -89,7 +127,7 @@ export default function Home() {
             🪝 AI Hooks Enforcement Layer
           </h1>
           <p className="text-sm text-gray-500 mt-1">
-            定义规则，让 AI 必须遵守并证明执行了
+            跨供应商规则执行——让所有 AI 都遵守你的规则
           </p>
         </div>
       </header>
@@ -116,6 +154,35 @@ export default function Home() {
                 placeholder="粘贴代码..."
                 spellCheck={false}
               />
+            </div>
+
+            {/* Providers */}
+            <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
+              <div className="px-4 py-3 border-b border-gray-200">
+                <span className="font-medium text-gray-800">🤖 AI 供应商</span>
+                <span className="text-xs text-gray-500 ml-2">
+                  {selectedProviders.length} / {ALL_PROVIDERS.length} 已选
+                </span>
+              </div>
+              <div className="p-4 grid grid-cols-3 gap-3">
+                {ALL_PROVIDERS.map((provider) => {
+                  const isSelected = selectedProviders.includes(provider);
+                  return (
+                    <button
+                      key={provider}
+                      onClick={() => toggleProvider(provider)}
+                      className={`p-3 rounded-lg border-2 text-center transition-all ${
+                        isSelected
+                          ? "border-blue-500 bg-blue-50"
+                          : "border-gray-200 hover:border-gray-300"
+                      }`}
+                    >
+                      <div className="text-2xl mb-1">{PROVIDER_ICONS[provider]}</div>
+                      <span className="font-medium text-sm text-gray-800">{provider}</span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             {/* Rules */}
@@ -154,10 +221,10 @@ export default function Home() {
             {/* Enforce Button */}
             <button
               onClick={handleEnforce}
-              disabled={loading || selectedRules.length === 0}
+              disabled={loading || selectedRules.length === 0 || selectedProviders.length === 0}
               className="w-full py-4 bg-blue-600 text-white rounded-xl font-medium text-lg hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
             >
-              {loading ? "🔄 执行中..." : "✅ 执行 Hooks"}
+              {loading ? "🔄 并行执行中..." : "✅ 执行跨供应商 Hooks"}
             </button>
 
             {error && (
@@ -168,71 +235,124 @@ export default function Home() {
           </div>
 
           {/* Right: Results */}
-          <div className="space-y-6">
-            {results ? (
+          <div className="space-y-4">
+            {results && results.length > 0 ? (
               <>
-                {/* Summary */}
-                <div
-                  className={`rounded-xl p-6 border-2 ${
-                    passedCount === totalCount
-                      ? "bg-green-50 border-green-200"
-                      : "bg-yellow-50 border-yellow-200"
-                  }`}
-                >
-                  <div className="flex items-center gap-3 mb-2">
-                    {passedCount === totalCount ? (
-                      <span className="text-3xl">🎉</span>
-                    ) : (
-                      <span className="text-3xl">⚠️</span>
-                    )}
-                    <div>
-                      <div className="text-2xl font-bold text-gray-900">
-                        {passedCount} / {totalCount}
-                      </div>
-                      <div className="text-sm text-gray-600">规则通过</div>
-                    </div>
-                  </div>
-                  <p className="text-gray-700 text-sm mt-3">{results.summary}</p>
-                </div>
-
-                {/* Rule Results */}
-                <div className="space-y-4">
-                  {results.results.map((result, idx) => (
+                {/* Provider Summary Cards */}
+                <div className="grid grid-cols-3 gap-3">
+                  {results.map((providerResult, idx) => (
                     <div
                       key={idx}
-                      className={`rounded-xl border-2 overflow-hidden ${
-                        result.passed
-                          ? "bg-white border-green-200"
-                          : "bg-white border-red-200"
+                      className={`rounded-xl p-4 border-2 ${
+                        providerResult.passedCount === selectedRules.length
+                          ? "bg-green-50 border-green-200"
+                          : providerResult.passedCount > 0
+                          ? "bg-yellow-50 border-yellow-200"
+                          : "bg-red-50 border-red-200"
                       }`}
                     >
-                      <div className="px-4 py-3 flex items-center gap-3 border-b border-gray-100">
-                        <span className="text-xl">
-                          {result.passed ? "✅" : "❌"}
-                        </span>
-                        <span className="font-medium text-gray-800">
-                          {RULE_ICONS[result.rule]} {RULE_DESCRIPTIONS[result.rule]}
-                        </span>
+                      <div className="text-2xl mb-1">{PROVIDER_ICONS[providerResult.provider]}</div>
+                      <div className="font-bold text-gray-900">
+                        {providerResult.passedCount} / {selectedRules.length}
                       </div>
-                      <div className="p-4 space-y-2">
-                        {result.evidence.map((ev, i) => (
-                          <div key={i} className="text-sm text-gray-700">
-                            • {ev}
-                          </div>
-                        ))}
-                        <p className="text-sm text-gray-600 pt-2 border-t border-gray-100 mt-3">
-                          {result.message}
-                        </p>
-                      </div>
+                      <div className="text-xs text-gray-600">{providerResult.provider}</div>
                     </div>
                   ))}
+                </div>
+
+                {/* Rule-by-Rule Comparison */}
+                <div className="space-y-4">
+                  {selectedRules.map((rule, ruleIdx) => {
+                    const allPassed = results.every((r) =>
+                      r.results.find((res) => res.rule === rule)?.passed
+                    );
+                    const anyFailed = results.some((r) =>
+                      r.results.find((res) => res.rule === rule) && !r.results.find((res) => res.rule === rule)?.passed
+                    );
+
+                    return (
+                      <div
+                        key={ruleIdx}
+                        className={`rounded-xl border-2 overflow-hidden ${
+                          allPassed
+                            ? "bg-white border-green-300"
+                            : anyFailed
+                            ? "bg-white border-yellow-300"
+                            : "bg-white border-red-300"
+                        }`}
+                      >
+                        <div className="px-4 py-3 border-b border-gray-100 flex items-center gap-2">
+                          <span className="text-xl">{RULE_ICONS[rule]}</span>
+                          <span className="font-semibold text-gray-800">
+                            {RULE_DESCRIPTIONS[rule]}
+                          </span>
+                          <span className="ml-auto text-xs">
+                            {allPassed
+                              ? "✅ 全部通过"
+                              : anyFailed
+                              ? "⚠️ 部分失败"
+                              : "❌ 全部失败"}
+                          </span>
+                        </div>
+
+                        <div className="divide-y divide-gray-100">
+                          {results.map((providerResult, providerIdx) => {
+                            const ruleResult = providerResult.results.find(
+                              (res) => res.rule === rule
+                            );
+                            const isCopied =
+                              copiedIndex?.provider === providerIdx &&
+                              copiedIndex?.rule === ruleIdx;
+
+                            return (
+                              <div key={providerIdx} className="px-4 py-3">
+                                <div className="flex items-center gap-2 mb-2">
+                                  <span className="text-lg">
+                                    {PROVIDER_ICONS[providerResult.provider]}
+                                  </span>
+                                  <span className="font-medium text-sm text-gray-700">
+                                    {providerResult.provider}
+                                  </span>
+                                  <span
+                                    className={`ml-auto text-xs px-2 py-1 rounded ${
+                                      ruleResult?.passed
+                                        ? "bg-green-100 text-green-700"
+                                        : "bg-red-100 text-red-700"
+                                    }`}
+                                  >
+                                    {ruleResult?.passed ? "✅ 通过" : "❌ 失败"}
+                                  </span>
+                                </div>
+                                <div className="space-y-1 ml-8">
+                                  {ruleResult?.evidence.map((ev, i) => (
+                                    <div key={i} className="text-xs text-gray-600">
+                                      • {ev}
+                                    </div>
+                                  ))}
+                                </div>
+                                <button
+                                  onClick={() =>
+                                    ruleResult &&
+                                    copyEvidence(ruleResult.evidence, providerIdx, ruleIdx)
+                                  }
+                                  className="ml-8 mt-2 text-xs text-gray-400 hover:text-gray-600"
+                                >
+                                  {isCopied ? "✓ 已复制" : "📋 复制证据"}
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               </>
             ) : (
               <div className="bg-white rounded-xl border-2 border-dashed border-gray-200 h-96 flex flex-col items-center justify-center text-gray-400">
                 <span className="text-5xl mb-4">🔍</span>
                 <p className="text-lg font-medium">等待执行</p>
-                <p className="text-sm">上传代码、选择规则后点击执行</p>
+                <p className="text-sm">选择供应商、规则后点击执行</p>
               </div>
             )}
           </div>
@@ -240,11 +360,11 @@ export default function Home() {
 
         {/* Footer explanation */}
         <div className="mt-8 p-6 bg-gray-100 rounded-xl">
-          <h3 className="font-bold text-gray-800 mb-2">💡 这是什么？</h3>
+          <h3 className="font-bold text-gray-800 mb-2">💡 跨供应商的意义</h3>
           <p className="text-sm text-gray-600">
-            AI Hooks Enforcement Layer 确保 AI 在处理你的代码时遵守你定义的规则。
-            每条规则都有明确的检查项和证据反馈——让 AI 的行为变得可预测、可验证。
-            再也不会出现「AI 没跑测试就交付」或「lint 失败了但 AI 继续生成」的情况。
+            Claude Code Hooks 只能覆盖 Claude，Copilot 没有 hooks 系统。
+            真正的痛点是：当你的团队同时使用多个 AI 工具时，没有任何办法让它们遵守同一套规则。
+            我们的 enforcement layer 让所有 AI 供应商都遵守你定义的规则——而不是各行其是。
           </p>
         </div>
       </div>
