@@ -1,0 +1,38 @@
+import { NextRequest, NextResponse } from "next/server";
+import { enforceHooks, Rule } from "@/lib/api";
+
+export const runtime = "nodejs";
+
+export async function POST(request: NextRequest) {
+  try {
+    const { code, rules } = await request.json();
+
+    if (!code || !rules || !Array.isArray(rules)) {
+      return NextResponse.json(
+        { error: "Invalid request: code and rules required" },
+        { status: 400 }
+      );
+    }
+
+    const validRules = rules.filter((r: string) =>
+      ["lint", "test", "security_scan", "no_secrets", "type_check", "format_check"].includes(r)
+    ) as Rule[];
+
+    if (validRules.length === 0) {
+      return NextResponse.json(
+        { error: "At least one valid rule required" },
+        { status: 400 }
+      );
+    }
+
+    const result = await enforceHooks(code, validRules);
+
+    return NextResponse.json(result);
+  } catch (error) {
+    console.error("Enforce error:", error);
+    return NextResponse.json(
+      { error: "Hook enforcement failed", details: String(error) },
+      { status: 500 }
+    );
+  }
+}
